@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Block Lunch - shared cart prototype</title>
+<!-- Real map: Leaflet + OpenStreetMap tiles. If these fail to load (offline), the illustrated map is used instead. -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <style>
   :root{--o:#FC8019;--o2:#e56f0c;--ink:#1c1c1c;--mute:#6b6b6b;--line:#ececec;--bg:#f6f6f6;--green:#1ba672;--card:#fff}
   *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -463,6 +466,15 @@
   .tier.on{background:#e7f7ef;color:#12805a;font-weight:800}
   .rule{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .rule span{background:#f2f8f4;border-radius:99px;padding:5px 11px;font-size:12px;font-weight:700;color:#2f5a42}
+  .realmap{height:360px;width:100%;position:relative;z-index:0;isolation:isolate;background:#e8efe6}
+  .maplive,.mapeta{z-index:500}
+  .mk{display:flex;align-items:center;justify-content:center;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:17px;width:34px;height:34px}
+  .mk.r{background:#d93a2b}.mk.d{background:#159765}
+  .rk{width:40px;height:40px;border-radius:50%;background:#fff;border:3px solid #ff7a1a;display:flex;align-items:center;justify-content:center;font-size:20px;box-shadow:0 2px 10px rgba(0,0,0,.35);position:relative}
+  .rk::after{content:"";position:absolute;inset:-8px;border-radius:50%;background:rgba(255,122,26,.3);animation:rkp 1.5s ease-out infinite;z-index:-1}
+  @keyframes rkp{from{transform:scale(.7);opacity:.7}to{transform:scale(1.5);opacity:0}}
+  .mapnote{font-size:11.5px;color:#8a978e;margin:-6px 16px 6px}
+  .leaflet-container{font-family:inherit}
 </style>
 </head>
 <body>
@@ -794,7 +806,7 @@ function vTrack(){
   const t=trackCtx(); const msgs=[`Rider is heading to ${t.rest.name}`,`Rider is at ${t.rest.name}, picking up the order`,'Order picked up, rider is on the way','Rider is near your hostel gate',`Delivered at ${t.drop}`];
   const roads='M20 60H380M20 160H380M20 275H380M20 340H380M40 20V360M150 20V360M270 20V360M360 20V360';
   return `<header class="top"><h1>📍 Track your order</h1><p>${t.live?'Order '+esc(t.c.orderId)+' · '+esc(t.c.name):'Demo order · '+esc(t.rest.name)}</p></header>
-  <div class="mapwrap"><svg id="mapsvg" class="mapsvg" viewBox="0 0 400 380">
+  <div class="mapwrap"><div id="realslot" style="display:none"></div><div id="svgwrap"><svg id="mapsvg" class="mapsvg" viewBox="0 0 400 380">
     <rect width="400" height="380" fill="#e8efe6"/>
     <rect x="165" y="70" width="95" height="80" rx="10" fill="#cfe5c9"/><rect x="50" y="70" width="90" height="80" rx="10" fill="#dde2dd"/><rect x="50" y="170" width="90" height="95" rx="10" fill="#dde2dd"/>
     <rect x="165" y="170" width="95" height="95" rx="10" fill="#e4dfd2"/><rect x="285" y="170" width="65" height="95" rx="10" fill="#dde2dd"/><rect x="285" y="70" width="65" height="80" rx="10" fill="#d9ebd4"/>
@@ -811,7 +823,8 @@ function vTrack(){
     <g transform="translate(330,60)"><circle r="17" fill="#159765" stroke="#fff" stroke-width="3"/><text text-anchor="middle" dy="5" font-size="15">🏠</text></g>
     <text x="330" y="92" text-anchor="middle" font-size="10" font-weight="800" fill="#0f5a3c">Block gate</text>
     <g id="rider" transform="translate(40,340)"><circle class="pulse" r="16" fill="#ff7a1a"/><circle r="16" fill="#fff" stroke="#ff7a1a" stroke-width="3"/><text text-anchor="middle" dy="6" font-size="18">🛵</text></g>
-  </svg><div class="maplive"><i></i>LIVE</div><div class="mapeta">${ETA[t.step]==='Delivered'?'Delivered ✓':'ETA '+ETA[t.step]}</div></div>
+  </svg></div><div class="maplive"><i></i>LIVE</div><div class="mapeta">${ETA[t.step]==='Delivered'?'Delivered ✓':'ETA '+ETA[t.step]}</div></div>
+  <div class="mapnote">Mumbai (Powai) · demo locations · rider follows real roads · Map data © OpenStreetMap contributors · Leaflet</div>
   <div class="card"><h2>${msgs[t.step]}</h2>
     <div style="margin-top:4px">${STEPS.map((s,i)=>`<div class="step ${i<=t.step?'done':''}"><b>${i<=t.step?'✓':i+1}</b>${s}</div>`).join('')}</div></div>
   <div class="card"><div class="rider"><div class="rav">🧑‍🦱</div><div><b>Ravi Kumar</b><div class="sub">4.8 ★ · Bolt delivery partner</div></div>
@@ -828,12 +841,69 @@ function drawP(p){
   document.getElementById('t1').setAttribute('stroke-dasharray',`${Math.min(p,1)*l1} ${l1+1}`);
   document.getElementById('t2').setAttribute('stroke-dasharray',`${Math.max(0,p-1)*l2} ${l2+1}`);
 }
-function updateTrack(){
-  if(ui.tab!=='track') return;
+/* ---- real map (Leaflet + OpenStreetMap + OSRM road routing) ---- */
+// Demo coordinates in Mumbai (Powai). Edit these three points to move the demo anywhere.
+const MAP_START=[19.1110,72.8960], MAP_REST=[19.1176,72.9060], MAP_DROP=[19.1310,72.9170];
+let lmap=null, lEl=null, lPlanned=null, lTravel=null, lRider=null, routePts=null, routeCum=null, routeSplit=0, routeLoading=false;
+function hav(a,b){ const R=6371000, r=Math.PI/180, dLat=(b[0]-a[0])*r, dLng=(b[1]-a[1])*r;
+  const x=Math.sin(dLat/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLng/2)**2; return 2*R*Math.asin(Math.sqrt(x)); }
+function densify(a,b,n){ return Array.from({length:n},(_,i)=>[a[0]+(b[0]-a[0])*i/n, a[1]+(b[1]-a[1])*i/n]); }
+function setRoute(pts){
+  routePts=pts; routeCum=[0]; for(let i=1;i<pts.length;i++) routeCum.push(routeCum[i-1]+hav(pts[i-1],pts[i]));
+  let best=0,bd=1e18; pts.forEach((q,i)=>{ const d=hav(q,MAP_REST); if(d<bd){bd=d;best=i;} }); routeSplit=best;
+  if(lPlanned){ lPlanned.setLatLngs(pts); try{ lmap.fitBounds(lPlanned.getBounds(),{padding:[40,40]}); }catch(e){} }
+}
+function loadRoute(cb){
+  if(routePts) return cb();
+  if(routeLoading) return; routeLoading=true;
+  const url='https://router.project-osrm.org/route/v1/driving/'+[MAP_START,MAP_REST,MAP_DROP].map(c=>c[1]+','+c[0]).join(';')+'?overview=full&geometries=geojson';
+  const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),7000);
+  fetch(url,{signal:ctl.signal}).then(r=>r.json()).then(j=>{ setRoute(j.routes[0].geometry.coordinates.map(c=>[c[1],c[0]])); })
+    .catch(()=>{ setRoute(densify(MAP_START,MAP_REST,30).concat(densify(MAP_REST,MAP_DROP,40),[MAP_DROP])); })   // offline: straight-line fallback
+    .finally(()=>{ clearTimeout(tm); routeLoading=false; cb(); });
+}
+function posOnRoute(p){
+  const L1=routeCum[routeSplit], L2=routeCum[routeCum.length-1]-L1;
+  const d = p<=1 ? p*L1 : L1+(p-1)*L2;
+  let i=1; while(i<routeCum.length-1 && routeCum[i]<d) i++;
+  const seg=(routeCum[i]-routeCum[i-1])||1, f=Math.min(1,Math.max(0,(d-routeCum[i-1])/seg)), A=routePts[i-1], B=routePts[i];
+  return {ll:[A[0]+(B[0]-A[0])*f, A[1]+(B[1]-A[1])*f], idx:i};
+}
+function drawReal(p){
+  if(!lmap||!routePts) return;
+  const r=posOnRoute(p); lRider.setLatLng(r.ll); lTravel.setLatLngs(routePts.slice(0,r.idx).concat([r.ll]));
+}
+function initRealMap(slot){
+  if(!lEl){ lEl=document.createElement('div'); lEl.className='realmap'; }
+  slot.appendChild(lEl);
+  if(!lmap){
+    lmap=L.map(lEl,{zoomControl:false,attributionControl:false}).setView(MAP_REST,14); L.control.zoom({position:'topright'}).addTo(lmap);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(lmap);
+    lPlanned=L.polyline([MAP_START,MAP_REST,MAP_DROP],{color:'#ffb98a',weight:6,dashArray:'2 10',lineCap:'round'}).addTo(lmap);
+    lTravel=L.polyline([],{color:'#ff7a1a',weight:6,lineCap:'round'}).addTo(lmap);
+    const ic=(cls,emo)=>L.divIcon({className:'',html:'<div class="mk '+cls+'">'+emo+'</div>',iconSize:[34,34],iconAnchor:[17,17]});
+    L.marker(MAP_REST,{icon:ic('r','🍽️')}).addTo(lmap).bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14]});
+    L.marker(MAP_DROP,{icon:ic('d','🏠')}).addTo(lmap).bindTooltip('Block gate',{permanent:true,direction:'bottom',offset:[0,14]});
+    lRider=L.marker(MAP_START,{icon:L.divIcon({className:'',html:'<div class="rk">🛵</div>',iconSize:[40,40],iconAnchor:[20,20]}),zIndexOffset:1000}).addTo(lmap);
+    lmap.fitBounds(lPlanned.getBounds(),{padding:[40,40]});
+  }
+  setTimeout(()=>{ lmap.invalidateSize(); if(routePts){ try{ lmap.fitBounds(lPlanned.getBounds(),{padding:[40,40]}); }catch(e){} } },60);
+}
+function runAnim(drawFn){
   const target=STEP_P[trackCtx().step]; cancelAnimationFrame(trackRAF);
   if(target<trackP-0.01) trackP=0;
-  drawP(trackP); const from=trackP, t0=performance.now(), dur=1800;
-  (function f(now){ const k=Math.min(1,(now-t0)/dur), e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2; trackP=from+(target-from)*e; drawP(trackP); if(k<1) trackRAF=requestAnimationFrame(f); })(t0);
+  drawFn(trackP); const from=trackP, t0=performance.now(), dur=1800;
+  (function f(now){ const k=Math.min(1,(now-t0)/dur), e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2; trackP=from+(target-from)*e; drawFn(trackP); if(k<1) trackRAF=requestAnimationFrame(f); })(t0);
+}
+function updateTrack(){
+  if(ui.tab!=='track') return;
+  const slot=document.getElementById('realslot'), svgw=document.getElementById('svgwrap');
+  const useReal = typeof L!=='undefined' && !!slot;
+  if(svgw) svgw.style.display = useReal ? 'none' : 'block';
+  if(slot) slot.style.display = useReal ? 'block' : 'none';
+  if(!useReal){ runAnim(drawP); return; }           // fallback: illustrated map
+  try{ initRealMap(slot); }catch(e){ if(svgw) svgw.style.display='block'; slot.style.display='none'; runAnim(drawP); return; }
+  loadRoute(()=>{ if(ui.tab==='track') runAnim(drawReal); });
 }
 // demo mode: when there is no live order, the rider loops through the route
 setInterval(()=>{ if(ui.tab==='track' && !trackCtx().live){ ui.demoStep = ui.demoStep>=4 ? 0 : ui.demoStep+1; render(); } }, 4500);
